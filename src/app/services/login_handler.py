@@ -2,7 +2,6 @@
 # This is licensed software from AccelByte Inc, for limitations
 # and restrictions contact your company contract manager.
 
-import json
 import grpc
 from logging import Logger
 from typing import Optional
@@ -10,9 +9,11 @@ from typing import Optional
 from accelbyte_py_sdk import AccelByteSDK
 
 from google.protobuf.empty_pb2 import Empty
-from google.protobuf.json_format import MessageToDict
 
-from .entitlement import grant_entitlement
+import observability as obs
+
+from .entitlement import GrantEntitlementError, grant_entitlement
+from .events import tag_event
 
 from account_pb2 import (
     UserLoggedIn,
@@ -36,28 +37,37 @@ class AsyncLoginHandlerService(UserAuthenticationUserLoggedInServiceServicer):
         self.namespace = namespace
         self.item_id_to_grant = item_id_to_grant
         self.sdk = sdk
-        self.logger = logger
+        self.logger = logger if logger is not None else obs.get_logger(__name__)
 
     async def OnMessage(self, request: UserLoggedIn, context):
-        self.log_payload(f"{self.OnMessage.__name__} request: %s", request)
+        # The gRPC SERVER span, started by the instrumentation before this handler runs.
+        server_span = obs.current_span()
 
-        if request.namespace != self.namespace:
-            return Empty()
+        # Span name is [package.]Type.Method, identical across languages.
+        with obs.start_span(
+            "LoginHandler.OnMessage",
+            attributes={obs.attributes.EXTEND_OPERATION: "OnMessage"},
+        ) as span:
+            # The event's identity, never its payload, on the span and on every line logged below.
+            with obs.bind(**tag_event(span, request, server_span)):
+                self.logger.info("received an event")
 
-        error = grant_entitlement(
-            self.sdk, self.namespace, request.user_id, self.item_id_to_grant
-        )
-        if error:
-            await context.abort(grpc.StatusCode.INTERNAL, f"Internal server error: {str(error)}")
-            return  # Never reached, but needed for type checking
+                if request.namespace != self.namespace:
+                    self.logger.debug("ignored an event from another namespace")
+                    return Empty()
 
-        response = Empty()
-        self.log_payload(f"{self.OnMessage.__name__} response: %s", response)
-        return response
+                try:
+                    grant_entitlement(
+                        self.sdk, self.namespace, request.user_id, self.item_id_to_grant
+                    )
+                except GrantEntitlementError as exc:
+                    # Recorded and logged once, here, where the failure is handled. The abort
+                    # detail is a constant: the error text is on the span and the log line, and
+                    # would make the SERVER span's status description high-cardinality.
+                    obs.record_error(self.logger, exc, "failed to grant entitlement")
+                    await context.abort(
+                        grpc.StatusCode.INTERNAL, "failed to grant entitlement"
+                    )
+                    return  # Never reached, but needed for type checking
 
-    def log_payload(self, format: str, payload):
-        if not self.logger:
-            return
-        payload_dict = MessageToDict(payload, preserving_proto_field_name=True)
-        payload_json = json.dumps(payload_dict)
-        self.logger.info(format % payload_json)
+                return Empty()

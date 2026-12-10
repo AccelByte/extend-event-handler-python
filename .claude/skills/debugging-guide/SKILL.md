@@ -94,7 +94,7 @@ Most Python Extend Event Handler repos share this layout — verify against the 
 | `App` class — gRPC server wiring | `src/accelbyte_grpc_plugin/__init__.py` or equivalent |
 | Logging / metrics interceptors | `src/accelbyte_grpc_plugin/interceptors/` |
 | Prometheus opt (port 8080) | `src/accelbyte_grpc_plugin/opts/prometheus.py` |
-| Zipkin / OTEL tracing opt | `src/accelbyte_grpc_plugin/opts/zipkin.py` |
+| Tracing and JSON logging (OTLP, `record_error`, attribute keys) | `src/observability/` (conventions in `docs/OBSERVABILITY.md`) |
 | Proto schema | `proto/` |
 | Generated gRPC stubs (**do not edit**) | `src/` — files ending in `_pb2.py`, `_pb2_grpc.py` |
 
@@ -117,10 +117,12 @@ Most Python Extend Event Handler repos share this layout — verify against the 
 | `ENABLE_HEALTH_CHECK` | Enable gRPC health checking (default: `true`) |
 | `ENABLE_PROMETHEUS` | Enable Prometheus metrics (default: `true`) |
 | `ENABLE_REFLECTION` | Enable gRPC reflection (default: `true`) |
-| `ENABLE_ZIPKIN` | Enable Zipkin tracing (default: `true`) |
 | `PLUGIN_GRPC_SERVER_LOGGING_ENABLED` | Enable gRPC debug logging interceptor (default: `false`) |
 | `PLUGIN_GRPC_SERVER_METRICS_ENABLED` | Enable metrics interceptor (default: `true`) |
-| `OTEL_EXPORTER_ZIPKIN_ENDPOINT` | Zipkin collector URL (default: `http://localhost:9411/api/v2/spans`) |
+| `OTEL_SERVICE_NAME` | Service name on traces, metrics and logs (default: `extend-app-event-handler`) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP collector endpoint; tracing is off until set |
+| `LOG_LEVEL` | `debug`, `info`, `warn` or `error` (default: `info`) |
+| `LOG_FORMAT` | `json` (default) or `text` for local reading |
 
 App-specific required variables (item IDs, feature flags, external endpoints) are
 discovered by reading the entry point — look for `env.str(...)`, `os.getenv(...)`, or
@@ -248,14 +250,17 @@ A complete `DEBUGGING_GUIDE.md` must cover all of the following:
    `.vscode/launch.json`); headless debugpy steps for other IDEs.
 7. **Breakpoints and Inspection** — Where to place them (handler entry, SDK call, error
    paths); stepping shortcuts; conditional breakpoint syntax (Python expressions).
-8. **Reading Logs** — Python logging format (`LEVEL:logger:message`); filtering with
-   `grep`; enabling `PLUGIN_GRPC_SERVER_LOGGING_ENABLED=true` for gRPC interceptor logs.
+8. **Reading Logs** — JSON lines on stdout (`timestamp`, `level`, `message`, `trace_id`,
+   `span_id`, plus the event's `messaging.message.id`, `extend.event.name`,
+   `ags.user.id`); filtering with `jq` or `grep`; `LOG_LEVEL=debug`; enabling
+   `PLUGIN_GRPC_SERVER_LOGGING_ENABLED=true` for gRPC interceptor logs.
 9. **Common Issues** — Each issue as a subsection: symptom → cause → fix.
 10. **Testing Event Handlers Manually** — `grpcurl` to invoke `OnMessage`; discovering
     service names via gRPC reflection (`grpcurl -plaintext localhost:6565 list`).
 11. **Prometheus Metrics** — What is exposed on `:8080/metrics`; `PROMETHEUS_PORT` override.
-12. **Distributed Tracing** — Zipkin via `OTEL_EXPORTER_ZIPKIN_ENDPOINT`; how trace IDs
-    flow from the AGS event payload through to OTEL spans.
+12. **Distributed Tracing** — OTLP via `OTEL_EXPORTER_OTLP_ENDPOINT` (off until set); the
+    `<Handler>.OnMessage` span per event; the event's `traceId` is the AGS trace ID, kept as
+    the `ags.trace_id` attribute and log field, never as the OTel `trace_id`.
 13. **Adding a New Event Handler** — Steps: find the target service in the proto file,
     implement a new Servicer subclass, register it in the entry point with
     `AppGRPCServiceOpt`, regenerate stubs with the proto generation script.

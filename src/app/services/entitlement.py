@@ -2,12 +2,20 @@
 # This is licensed software from AccelByte Inc, for limitations
 # and restrictions contact your company contract manager.
 
-from typing import Optional
-
 from accelbyte_py_sdk import AccelByteSDK
 
 import accelbyte_py_sdk.api.platform as platform_service
 import accelbyte_py_sdk.api.platform.models as platform_models
+
+
+class GrantEntitlementError(Exception):
+    """Granting the item failed."""
+
+    def __init__(self, message: str, error_type: str) -> None:
+        super().__init__(message)
+        # The AGS SDK returns errors as objects rather than raising them; error.type reports the
+        # SDK's own type name, not this wrapper's.
+        self.error_type = error_type
 
 
 def grant_entitlement(
@@ -15,7 +23,12 @@ def grant_entitlement(
     namespace: str,
     user_id: str,
     item_id: str,
-) -> Optional[Exception]:
+) -> None:
+    """Grant one unit of the item to the user.
+
+    Raises GrantEntitlementError on failure. It does not record or log the failure: the handler
+    that catches it does, once.
+    """
     fulfillment_result, error = platform_service.fulfill_item(
         user_id=user_id,
         body=platform_models.FulfillmentRequest.create(
@@ -27,9 +40,6 @@ def grant_entitlement(
         sdk=sdk,
     )
     if error:
-        return error
-    if len(fulfillment_result.entitlement_summaries) <= 0:
-        return Exception("could not grant item to user")
-
-    return None
-
+        raise GrantEntitlementError(str(error), type(error).__name__)
+    if not fulfillment_result or not fulfillment_result.entitlement_summaries:
+        raise GrantEntitlementError("could not grant item to user", "GrantEntitlementError")

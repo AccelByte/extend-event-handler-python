@@ -107,7 +107,6 @@ INFO:app:starting app server..
 INFO:app:gRPC health checking enabled
 INFO:app:gRPC reflection enabled
 INFO:app:prometheus enabled
-INFO:app:zipkin enabled
 INFO:app:app server started
 ```
 
